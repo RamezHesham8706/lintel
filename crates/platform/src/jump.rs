@@ -56,6 +56,44 @@ fn opens_with(file: &str, exe: &str) -> bool {
     String::from_utf16_lossy(&buf[..len]).eq_ignore_ascii_case(exe)
 }
 
+/// The tasks Windows' own taskbar shows for this program, so that a copy running
+/// beside the normal taskbar still offers the same right-click entries there.
+/// Best effort: whatever fails, the drawn menu keeps working.
+pub fn register_tasks(app_id: &str, tasks: &[(&str, &str)]) -> bool {
+    use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED};
+    use windows::Win32::UI::Shell::Common::{IObjectArray, IObjectCollection};
+    use windows::Win32::UI::Shell::{DestinationList, EnumerableObjectCollection, ICustomDestinationList, IShellLinkW, ShellLink};
+    let Ok(me) = std::env::current_exe() else { return false };
+    unsafe {
+        // Harmless if this thread is already in a different apartment.
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let run = || -> windows::core::Result<()> {
+            let list: ICustomDestinationList = CoCreateInstance(&DestinationList, None, CLSCTX_INPROC_SERVER)?;
+            list.SetAppID(&HSTRING::from(app_id))?;
+            let mut slots = 0u32;
+            let _removed: IObjectArray = list.BeginList(&mut slots)?;
+            let coll: IObjectCollection = CoCreateInstance(&EnumerableObjectCollection, None, CLSCTX_INPROC_SERVER)?;
+            for (title, args) in tasks {
+                let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
+                link.SetPath(&HSTRING::from(me.as_os_str()))?;
+                link.SetArguments(&HSTRING::from(*args))?;
+                link.SetDescription(&HSTRING::from(*title))?;
+                coll.AddObject(&link)?;
+            }
+            let arr: IObjectArray = coll.cast()?;
+            list.AddUserTasks(&arr)?;
+            list.CommitList()
+        };
+        match run() {
+            Ok(()) => true,
+            Err(e) => {
+                let _ = e;
+                false
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

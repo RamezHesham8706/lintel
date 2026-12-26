@@ -98,6 +98,10 @@ fn run(trial: bool) {
     let var = |k: &str| std::env::var(k).ok();
     let screens = var("SMOOTH_SCREEN").map_or(0, |s| s.split(',').filter_map(|n| n.trim().parse::<u32>().ok()).filter(|n| *n < 32).fold(0, |bits, n| bits | 1 << n));
     let how = app::Run { trial, hands_off: var("SMOOTH_TEST").is_some(), screens };
+    if trial {
+        // Beside the normal taskbar its own jump list should offer the same entries.
+        smooth_platform::jump::register_tasks("Lintel", &[("Open Lintel", ""), ("Put the Windows taskbar back", "--restore")]);
+    }
     if !trial {
         // A copy that did not end properly may have left the taskbar hidden.
         taskbar::give_back(PATIENCE);
