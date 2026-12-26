@@ -205,10 +205,6 @@ fn apply(list: &mut Vec<Icon>, r: &Request, image: impl Fn(isize) -> Option<Pixe
     }
 }
 
-/// On TaskbarCreated some programs (e.g. Proton VPN) delete their icon before adding it
-/// again. The delete can come to us and the add go to Explorer's new window.
-#[derive(Default)]
-
 /// Icons that were on the bar last time, for programs that never put theirs back.
 ///
 /// A program that adds its icon once and ignores `TaskbarCreated` is invisible after a restart,
@@ -309,6 +305,9 @@ fn keep_if_changed(host: &mut Host) {
     }
 }
 
+/// On TaskbarCreated some programs (e.g. Proton VPN) delete their icon before adding it
+/// again. The delete can come to us and the add go to Explorer's new window.
+#[derive(Default)]
 struct Restart {
     bar: isize,
     wait: u8,
