@@ -25,6 +25,8 @@ pub struct Icon {
     pub tip: String,
     pub image: Option<std::sync::Arc<Pixels>>,
     pub hidden: bool,
+    /// The program that owns the icon. Zero for an icon remembered from an earlier run.
+    pub pid: u32,
     callback: u32,
     version: u32,
 }
@@ -32,6 +34,11 @@ pub struct Icon {
 impl Icon {
     pub fn available(&self) -> bool {
         !self.hidden && !self.of_windows() && self.image.is_some()
+    }
+
+    /// A remembered icon is a picture of a program that is not running: it has no window to send a click to.
+    pub fn clickable(&self) -> bool {
+        self.hwnd != 0
     }
 
     /// Volume, network, battery and notifications, which Windows itself puts there.
@@ -166,7 +173,7 @@ fn apply(list: &mut Vec<Icon>, r: &Request, image: impl Fn(isize) -> Option<Pixe
                 return None;
             }
             let i = at.unwrap_or_else(|| {
-                list.push(Icon { hwnd: r.hwnd, uid: r.uid, guid, pin_key: pin_key(r, by_guid), ..Default::default() });
+                list.push(Icon { hwnd: r.hwnd, uid: r.uid, guid, pin_key: pin_key(r, by_guid), pid: crate::wins::pid(hwnd(r.hwnd)), ..Default::default() });
                 list.len() - 1
             });
             let before = list[i].clone();
@@ -201,6 +208,107 @@ fn apply(list: &mut Vec<Icon>, r: &Request, image: impl Fn(isize) -> Option<Pixe
 /// On TaskbarCreated some programs (e.g. Proton VPN) delete their icon before adding it
 /// again. The delete can come to us and the add go to Explorer's new window.
 #[derive(Default)]
+
+/// Icons that were on the bar last time, for programs that never put theirs back.
+///
+/// A program that adds its icon once and ignores `TaskbarCreated` is invisible after a restart,
+/// and the copy Explorer would show is not something we can ask for. What we can do is keep the
+/// picture: it is drawn faded, it never answers a click, and it disappears the moment its program
+/// does. Live messages always win over it.
+fn memory_file() -> std::path::PathBuf {
+    crate::util::data_dir().join("tray.txt")
+}
+
+fn memory_dir() -> std::path::PathBuf {
+    crate::util::data_dir().join("tray")
+}
+
+/// A name a file can have, from a key that was made to be read.
+fn file_of(key: &str) -> String {
+    key.chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') { c } else { '_' }).collect()
+}
+
+/// Whether the program behind a remembered icon is still there.
+fn running(pid: u32) -> bool {
+    use windows::Win32::System::Threading::{GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+    if pid == 0 || pid == std::process::id() {
+        return false;
+    }
+    unsafe {
+        let Ok(h) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return false };
+        let mut code = 0u32;
+        // STILL_ACTIVE, as GetExitCodeProcess reports it.
+        let alive = GetExitCodeProcess(h, &mut code).as_bool() && code == 259;
+        let _ = CloseHandle(h);
+        alive
+    }
+}
+
+/// A remembered icon is a picture, not a button, so it is drawn faded.
+fn faded(mut p: Pixels) -> Pixels {
+    for b in &mut p.bgra {
+        *b = (*b as u32 * 55 / 100) as u8;
+    }
+    p
+}
+
+/// The icons of the last run whose program is still running.
+fn remembered() -> Vec<Icon> {
+    let Ok(text) = std::fs::read_to_string(memory_file()) else { return vec![] };
+    let mut v = vec![];
+    for line in text.lines() {
+        let mut f = line.split('\t');
+        let (Some(pid), Some(key), Some(hidden), Some(tip)) = (f.next(), f.next(), f.next(), f.next()) else { continue };
+        let Ok(pid) = pid.parse::<u32>() else { continue };
+        if key.is_empty() || !running(pid) {
+            continue;
+        }
+        let png = memory_dir().join(format!("{}.png", file_of(key)));
+        let Some(image) = image::load(&png.to_string_lossy(), 64).ok() else { continue };
+        v.push(Icon { hwnd: 0, uid: 0, guid: 0, pin_key: key.to_string(), tip: tip.to_string(), image: Some(faded(image).into()), hidden: hidden == "1", pid, ..Default::default() });
+    }
+    v
+}
+
+/// What the saved list is keyed by, so a tooltip changing does not rewrite the folder.
+fn signature(icons: &[Icon]) -> String {
+    icons.iter().filter(|i| i.available() && i.pid != 0 && i.pid != std::process::id()).map(|i| format!("{}|{}", i.pid, i.pin_key)).collect::<Vec<_>>().join(",")
+}
+
+/// Keep this run's icons for the next one.
+fn keep(icons: &[Icon]) {
+    let _ = std::fs::create_dir_all(memory_dir());
+    let mut text = String::new();
+    for i in icons.iter().filter(|i| i.available() && i.pid != 0 && i.pid != std::process::id()) {
+        if let Some(img) = &i.image {
+            let _ = image::save_png(&memory_dir().join(format!("{}.png", file_of(&i.pin_key))), img);
+        }
+        text.push_str(&format!("{}\t{}\t{}\t{}\n", i.pid, i.pin_key, i.hidden as u8, i.tip.replace(['\t', '\n'], " ")));
+    }
+    let _ = std::fs::write(memory_file(), text);
+}
+
+/// The live icons, with a remembered one standing in for a program that has not asked again.
+fn shown(host: &Host) -> Vec<Icon> {
+    let mut v = host.icons.clone();
+    for m in &host.memory {
+        if host.icons.iter().any(|i| i.pin_key == m.pin_key) || !running(m.pid) {
+            continue;
+        }
+        v.push(m.clone());
+    }
+    v
+}
+
+/// Write the list down when the programs on it change, not when a tooltip does.
+fn keep_if_changed(host: &mut Host) {
+    let now = signature(&host.icons);
+    if now != host.saved {
+        keep(&host.icons);
+        host.saved = now;
+    }
+}
+
 struct Restart {
     bar: isize,
     wait: u8,
@@ -255,6 +363,10 @@ impl Restart {
 
 struct Host {
     icons: Vec<Icon>,
+    /// Icons from the last run, shown until their program asks again or goes away.
+    memory: Vec<Icon>,
+    /// What the saved list was keyed by when it was last written.
+    saved: String,
     post: Post<Event>,
     restart: Restart,
 }
@@ -427,11 +539,12 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                         Some(changed) => {
                             ok = LRESULT(1);
                             if changed {
-                                events.push((host.post.clone(), Event::Icons(host.icons.clone())));
+                                events.push((host.post.clone(), Event::Icons(shown(host))));
                             }
                         }
                         None => ok = LRESULT(0),
                     }
+                    keep_if_changed(host);
                     if r.what <= MODIFY && r.flags & NIF_INFO.0 != 0 && !r.info.is_empty() {
                         events.push((host.post.clone(), Event::Balloon { hwnd: r.hwnd, title: r.title.clone(), body: r.info.clone() }));
                     }
@@ -455,7 +568,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                     let n = host.icons.len();
                     host.icons.retain(|i| IsWindow(Some(hwnd(i.hwnd))).as_bool());
                     ask = host.restart.tick(bar, first == Some(h), &host.icons, window_pid);
-                    (n != host.icons.len()).then(|| (host.post.clone(), host.icons.clone()))
+                    (n != host.icons.len()).then(|| (host.post.clone(), shown(host)))
                 });
                 if let Some((p, i)) = dead {
                     p(Event::Icons(i));
@@ -466,6 +579,11 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 LRESULT(0)
             }
             WM_CLOSE => {
+                HOST.with_borrow(|host| {
+                    if let Some(host) = host {
+                        keep(&host.icons);
+                    }
+                });
                 let _ = DestroyWindow(h);
                 LRESULT(0)
             }
@@ -490,7 +608,7 @@ pub fn start(post: Post<Event>) {
         let Ok(hi) = GetModuleHandleW(None) else { return };
         let wc = WNDCLASSW { lpfnWndProc: Some(proc), hInstance: hi.into(), lpszClassName: w!("Shell_TrayWnd"), ..Default::default() };
         RegisterClassW(&wc);
-        HOST.set(Some(Host { icons: vec![], post, restart: Restart::default() }));
+        HOST.set(Some(Host { icons: vec![], memory: remembered(), saved: String::new(), post, restart: Restart::default() }));
         let Ok(h) = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("Shell_TrayWnd"), None, WS_POPUP, 0, 0, 0, 0, None, None, Some(hi.into()), None) else { return };
         // Programs look for the notification area inside.
         let _ = CreateWindowExW(Default::default(), w!("Static"), None, WS_CHILD, 0, 0, 0, 0, Some(h), None, Some(hi.into()), None);
@@ -720,5 +838,16 @@ mod tests {
         msg.shared = 0x1234;
         msg.data.size = 48;
         assert!(!appbar_needs_remarshal(64, &msg));
+    }
+    #[test]
+    fn a_key_becomes_a_name_a_file_can_have() {
+        assert_eq!(file_of("app:chrome:0"), "app_chrome_0");
+        assert_eq!(file_of("guid:0000abcd"), "guid_0000abcd");
+    }
+    /// A remembered icon belongs to a program that is running, never to this one.
+    #[test]
+    fn our_own_process_is_never_remembered() {
+        assert!(!running(0));
+        assert!(!running(std::process::id()));
     }
 }
