@@ -172,8 +172,11 @@ impl Motion {
         }
     }
     /// The pill growing into a panel, an island opening.
+    ///
+    /// Critically damped on purpose: the panel arrives in about 150 ms and never goes past its
+    /// place, because an overshoot on a surface this large reads as a bounce.
     pub fn panel(&self) -> Option<Spring> {
-        self.spring(15.0, 0.78)
+        self.spring(40.0, 1.0)
     }
     /// Shrinking back never overshoots: a bounce on the way out reads as a glitch.
     pub fn retreat(&self) -> Option<Spring> {
@@ -243,6 +246,16 @@ impl Motion {
 mod tests {
     use super::*;
 
+    /// The spec's number for the pill growing into a panel: 100 to 160 ms, and never past.
+    #[test]
+    fn the_panel_arrives_within_its_time_and_does_not_go_past() {
+        let s = Motion::default().panel().unwrap();
+        assert_eq!(s.overshoot(), 0.0);
+        let peak = (0..400).map(|i| s.sample(0.0, 0.0, 1.0, i as f32 / 1000.0).0).fold(0.0, f32::max);
+        assert!(peak <= 1.0 + 1e-4, "went past its place: {peak}");
+        assert!((s.sample(0.0, 0.0, 1.0, 0.160).0 - 1.0).abs() < 0.02, "not there after 160 ms");
+        assert!((s.sample(0.0, 0.0, 1.0, 0.100).0 - 1.0).abs() > 0.02, "already there before 100 ms");
+    }
     #[test]
     fn arrives_and_overshoots_as_configured() {
         let s = Spring::new(15.0, 0.7);

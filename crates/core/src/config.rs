@@ -386,7 +386,8 @@ impl Default for WeatherCfg {
 }
 impl Default for SearchCfg {
     fn default() -> Self {
-        Self { engine: Engine::Google, files: true, recent: true, all_apps: true }
+        // Recent files are off to begin with: they put names on the screen that a screen share shows.
+        Self { engine: Engine::Google, files: true, recent: false, all_apps: true }
     }
 }
 impl Default for Alerts {
