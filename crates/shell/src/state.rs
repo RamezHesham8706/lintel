@@ -349,6 +349,8 @@ pub enum Pill {
 
 /// The pictures taken of windows themselves, and when each was taken. `None` while one is on its way.
 pub type Snaps = RefCell<HashMap<isize, Option<(Instant, Rc<Bitmap>)>>>;
+/// What each program opened lately, and when that was looked at.
+pub type Recents = RefCell<HashMap<String, (Instant, Vec<(String, String)>)>>;
 
 pub struct State {
     pub cfg: Config,
@@ -379,7 +381,7 @@ pub struct State {
     /// Windows whose picture has been asked for.
     pub snaps_wanted: RefCell<HashSet<isize>>,
     /// Files each program opened lately, and when they were last looked at.
-    pub recents: RefCell<HashMap<String, (Instant, Vec<(String, String)>)>>,
+    pub recents: Recents,
 
     pub track: Option<os::media::Track>,
     pub players: Vec<os::media::Player>,
