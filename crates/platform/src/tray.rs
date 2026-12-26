@@ -234,7 +234,7 @@ fn running(pid: u32) -> bool {
         let Ok(h) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return false };
         let mut code = 0u32;
         // STILL_ACTIVE, as GetExitCodeProcess reports it.
-        let alive = GetExitCodeProcess(h, &mut code).as_bool() && code == 259;
+        let alive = GetExitCodeProcess(h, &mut code).is_ok() && code == 259;
         let _ = CloseHandle(h);
         alive
     }
