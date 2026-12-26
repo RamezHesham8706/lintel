@@ -378,6 +378,8 @@ pub struct State {
     pub snaps: Snaps,
     /// Windows whose picture has been asked for.
     pub snaps_wanted: RefCell<HashSet<isize>>,
+    /// Files each program opened lately, and when they were last looked at.
+    pub recents: RefCell<HashMap<String, (Instant, Vec<(String, String)>)>>,
 
     pub track: Option<os::media::Track>,
     pub players: Vec<os::media::Player>,
@@ -470,6 +472,7 @@ impl State {
             icons: Default::default(),
             wanted: Default::default(),
             snaps: Default::default(),
+            recents: Default::default(),
             snaps_wanted: Default::default(),
             track: None,
             players: vec![],

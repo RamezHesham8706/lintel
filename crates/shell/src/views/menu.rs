@@ -29,6 +29,23 @@ pub fn question(st: &State, id: &str) -> String {
     };
     tr("Uninstall {}?").replace("{}", &name)
 }
+/// The files this app opened lately, looked at once a minute rather than on every right click.
+fn recents(st: &State, id: &str) -> Vec<(String, String)> {
+    let Some(a) = st.app(id) else { return vec![] };
+    if a.target.is_empty() {
+        return vec![];
+    }
+    let mut cache = st.recents.borrow_mut();
+    if let Some((at, v)) = cache.get(&a.target) {
+        if at.elapsed() < std::time::Duration::from_secs(60) {
+            return v.clone();
+        }
+    }
+    let v = smooth_platform::jump::recent_for(&a.target, 5);
+    cache.insert(a.target.clone(), (std::time::Instant::now(), v.clone()));
+    v
+}
+
 fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
     let i = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: false });
     let bad = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: true });
@@ -70,6 +87,11 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             let [run, pins, gone] = search::with_app(st, id);
             let mut v = vec![i(g::WINDOW, tr("Open"), Act::Launch(id.clone()))];
             v.extend(run.into_iter().map(|(glyph, label, act)| i(glyph, label, act)));
+            let files = recents(st, id);
+            if !files.is_empty() {
+                v.push(None);
+                v.extend(files.into_iter().map(|(name, path)| i(g::FILE, &name, Act::Url(path))));
+            }
             v.push(None);
             v.extend(pins.into_iter().map(|(glyph, label, act)| i(glyph, label, act)));
             if !gone.is_empty() {
