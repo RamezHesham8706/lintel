@@ -14,6 +14,7 @@ use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::Storage::EnhancedStorage::*;
 use windows::Win32::Storage::Packaging::Appx::GetApplicationUserModelId;
+use windows::Win32::Storage::Xps::{PrintWindow, PRINT_WINDOW_FLAGS};
 use windows::Win32::System::Registry::HKEY_CURRENT_USER;
 use windows::Win32::System::Threading::*;
 use windows::Win32::UI::Accessibility::*;
@@ -142,6 +143,8 @@ impl Lister {
         let out: Vec<Win> = all
             .into_iter()
             .filter(|h| on_taskbar(*h))
+            // What belongs to another desktop is not here, as on the taskbar Windows draws.
+            .filter(|h| crate::desks::here(id(*h)))
             .filter_map(|h| {
                 let t = title(id(h));
                 if t.is_empty() {
@@ -154,6 +157,45 @@ impl Lister {
             .collect();
         let live: std::collections::HashSet<isize> = out.iter().map(|w| w.hwnd).collect();
         owners.retain(|h, _| live.contains(h));
+        out
+    }
+}
+
+/// A picture of the window as it looks now, asked of the window itself. DWM has none to give of a
+/// minimized window, and some programs paint nothing into it, so this is a fallback and not a promise.
+pub fn snapshot(h: isize, max: u32) -> Option<Pixels> {
+    // A window that does not answer would hold on to whoever asks, and this is asked away from the interface.
+    if hung(h) {
+        return None;
+    }
+    unsafe {
+        let w = hwnd(h);
+        let mut r = RECT::default();
+        if GetWindowRect(w, &mut r).is_err() {
+            return None;
+        }
+        let (cw, ch) = (r.right - r.left, r.bottom - r.top);
+        if cw <= 0 || ch <= 0 || cw > 8192 || ch > 8192 {
+            return None;
+        }
+        let screen = GetDC(None);
+        let mem = CreateCompatibleDC(Some(screen));
+        let bmp = CreateCompatibleBitmap(screen, cw, ch);
+        let old = SelectObject(mem, bmp.into());
+        let painted = PrintWindow(w, mem, PRINT_WINDOW_FLAGS(PW_RENDERFULLCONTENT)).as_bool();
+        let mut out = painted.then(|| image::from_hbitmap(bmp)).flatten();
+        SelectObject(mem, old);
+        let _ = DeleteObject(bmp.into());
+        let _ = DeleteDC(mem);
+        ReleaseDC(None, screen);
+        if let Some(p) = out.as_mut() {
+            // A window drawn by GDI has no alpha of its own.
+            p.bgra.as_chunks_mut::<4>().0.iter_mut().for_each(|q| q[3] = 255);
+            if p.w > max {
+                let to = (p.h as f32 * max as f32 / p.w as f32).round().max(1.0) as u32;
+                *p = p.shrink(max, to);
+            }
+        }
         out
     }
 }

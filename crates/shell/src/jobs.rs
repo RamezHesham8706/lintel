@@ -41,6 +41,8 @@ pub enum Msg {
     /// It has been let go; `true` when somebody took it.
     Taken(bool),
     Icon(String, Option<Pixels>),
+    /// A picture taken of a window itself, for one DWM will not draw.
+    Snap(isize, Option<Pixels>),
     /// The id and the name of an app that is gone, or what went wrong.
     Uninstalled(String, String, Result<(), String>),
     Apps(Vec<os::apps::App>),
@@ -99,6 +101,26 @@ impl Link {
     pub fn post<T: 'static>(&self, wrap: fn(T) -> Msg) -> Post<T> {
         let me = Mutex::new(self.clone());
         Arc::new(move |v| me.lock().unwrap().send(wrap(v)))
+    }
+}
+
+/// Takes pictures of windows themselves, for the ones DWM will not draw. One at a time, away from the
+/// interface, because a window that does not answer would hold on to whoever asks.
+pub struct Snapper(Sender<isize>);
+impl Snapper {
+    pub fn new(link: &Link) -> Snapper {
+        let (tx, rx) = channel::<isize>();
+        let link = link.clone();
+        thread("snapshots", move || {
+            for h in rx {
+                let p = os::wins::snapshot(h, 640);
+                link.send(Msg::Snap(h, p));
+            }
+        });
+        Snapper(tx)
+    }
+    pub fn snap(&self, window: isize) {
+        let _ = self.0.send(window);
     }
 }
 

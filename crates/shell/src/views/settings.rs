@@ -281,6 +281,24 @@ fn rows(l: &mut List, p: Page) {
             }
             l.toggle(tr("Magnify icons"), "", cfg.bar.magnify, |c| c.bar.magnify ^= true);
             l.toggle(tr("Show names while pointing"), "", cfg.bar.labels, |c| c.bar.labels ^= true);
+            if cfg.bar.pins.is_some() || cfg.bar.start_pins.is_some() {
+                // Once anything is pinned or unpinned here the list is ours, and the pins of Windows are
+                // left alone. This puts them back in charge.
+                l.button(
+                    tr("Pins"),
+                    tr("This list is this app's own; the pins of Windows are kept as they are"),
+                    tr("Use Windows' pins"),
+                    Act::Set(Rc::new(|c| {
+                        c.bar.pins = None;
+                        c.bar.start_pins = None;
+                    })),
+                );
+            }
+            l.pick(
+                tr("Window previews"),
+                tr("Shown when the pointer rests on an app"),
+                picks!(cfg.bar.previews, bar.previews; tr("Always") => Previews::Always, tr("2 or more") => Previews::TwoOrMore, tr("After a moment") => Previews::AfterDelay, tr("Never") => Previews::Never),
+            );
             for id in &cfg.bar.hidden_apps {
                 let k = id.clone();
                 l.button(&st.app_name(id), tr("Hidden from the bar"), tr("Show again"), Act::Set(Rc::new(move |c| c.bar.hidden_apps.retain(|x| *x != k))));

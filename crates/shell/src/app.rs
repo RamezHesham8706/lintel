@@ -131,6 +131,7 @@ pub struct Services {
     pub stats: Sender<StatsAsk>,
     pub clips: Sender<()>,
     pub loader: Loader,
+    pub snapper: jobs::Snapper,
 }
 impl Services {
     pub fn notes(&self, c: notify::Cmd) {
@@ -240,6 +241,20 @@ pub fn file(name: &str) -> PathBuf {
     util::data_dir().join(name)
 }
 
+/// One line in `preview.log`: what became of the pictures of windows. A picture that is missing on
+/// somebody's computer leaves a line here that says which window, by which way, and where it stopped.
+/// Kept small, because it is only ever read by hand.
+pub fn note(text: &str) {
+    let path = file("preview.log");
+    if std::fs::metadata(&path).is_ok_and(|m| m.len() > 256 * 1024) {
+        return;
+    }
+    use std::io::Write as _;
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+        let _ = writeln!(f, "{} {text}", util::now());
+    }
+}
+
 fn power_source_changed(before: Option<power::Battery>, after: Option<power::Battery>) -> bool {
     before.map(|b| (b.plugged, b.saver)) != after.map(|b| (b.plugged, b.saver))
 }
@@ -273,6 +288,7 @@ impl App {
             stats: jobs::stats(&link),
             clips: jobs::clips(&link),
             loader: Loader::new(&link),
+            snapper: jobs::Snapper::new(&link),
         };
         let mut a = App {
             gfx,
@@ -459,6 +475,9 @@ impl App {
             for s in &mut self.screens {
                 let _ = s.refresh(&self.st, self.motion, &self.shown, topic::ALL);
             }
+        }
+        for h in self.st.snaps_wanted.borrow_mut().drain() {
+            self.to.snapper.snap(h);
         }
         let wanted: Vec<String> = self.st.wanted.borrow_mut().drain().collect();
         self.take_off();
@@ -1019,6 +1038,15 @@ impl App {
             Msg::Copied(c) => self.copied(c),
             Msg::Dragged => self.drag_on(),
             Msg::Taken(yes) => self.taken(yes),
+            Msg::Snap(h, p) => {
+                let mut snaps = st.snaps.borrow_mut();
+                snaps.insert(h, p.map(|p| (std::time::Instant::now(), Bitmap::new(p.w, p.h, p.bgra))));
+                // Only windows that are still there keep their picture.
+                if snaps.len() > 40 {
+                    snaps.retain(|h, _| os::wins::exists(*h));
+                }
+                self.dirty |= topic::VIEW;
+            }
             Msg::Icon(k, p) => {
                 // Whatever is still in use will be asked for again.
                 if st.icons.borrow().len() > 500 {

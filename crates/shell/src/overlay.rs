@@ -147,6 +147,10 @@ pub struct Overlay {
     thumbs: Thumbs,
     thumbs_at: Option<Instant>,
     thumbs_for: Vec<(isize, Rect)>,
+    /// What has been written down about pictures, so that each thing is said once.
+    logged: Vec<(isize, &'static str, i32)>,
+    /// The windows whose pictures were last written about.
+    logged_for: Vec<isize>,
     strip: Option<Strip>,
     strip_at: Option<Instant>,
     pub bar: Vec<(Island, Surface)>,
@@ -216,6 +220,8 @@ impl Overlay {
             thumbs: Thumbs::new(show),
             thumbs_at: None,
             thumbs_for: vec![],
+            logged: vec![],
+            logged_for: vec![],
             strip: None,
             strip_at: None,
             bar: vec![],
@@ -499,6 +505,7 @@ impl Overlay {
             self.thumbs_for.clear();
             let list = self.wanted_pictures();
             self.thumbs.show(&list, 9.0 * self.scale);
+            self.note_pictures(&list);
         }
 
         let k = self.scale;
@@ -546,6 +553,32 @@ impl Overlay {
         } else {
             self.thumbs_for = list;
             self.thumbs_at = Some(Instant::now());
+        }
+    }
+    /// Write down what became of the pictures of windows: which windows were asked for, and for each
+    /// one whether a picture was made, by which way, and where it stopped. Said once for each thing,
+    /// so that a log from somebody's computer can be read.
+    fn note_pictures(&mut self, list: &[(isize, Rect)]) {
+        let ids: Vec<isize> = list.iter().map(|l| l.0).collect();
+        if ids != self.logged_for {
+            self.logged_for = ids;
+            if !self.logged_for.is_empty() {
+                crate::app::note(&format!("asked for {} windows, {} pictures", self.logged_for.len(), self.thumbs.showing()));
+            }
+        }
+        for n in self.thumbs.notes() {
+            if self.logged.contains(&(n.window, n.path, n.hr)) {
+                continue;
+            }
+            self.logged.push((n.window, n.path, n.hr));
+            if n.window == 0 {
+                crate::app::note(&format!("commit failed hr=0x{:08X}", n.hr));
+                continue;
+            }
+            let pid = smooth_platform::wins::pid(smooth_platform::util::hwnd(n.window));
+            let exe = smooth_platform::util::process_path(pid).unwrap_or_default();
+            let title = smooth_platform::wins::title(n.window);
+            crate::app::note(&format!("{} window={:x} pid={} exe={} path={} hr=0x{:08X} title={:?}", if n.ok { "picture" } else { "no-picture" }, n.window, pid, exe, n.path, n.hr, title));
         }
     }
     /// Rebuild thumbnails only when their composition device has been lost.
@@ -903,6 +936,7 @@ impl Overlay {
             self.thumbs_for.clear();
             let list = self.wanted_pictures();
             self.thumbs.show(&list, 9.0 * self.scale);
+            self.note_pictures(&list);
         }
         soon(self.thumbs_at);
         let panels = &self.panels;

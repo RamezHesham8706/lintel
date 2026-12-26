@@ -130,6 +130,8 @@ pub enum Slide {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Session {
+    /// The system's own view of the virtual desktops.
+    TaskView,
     Lock,
     Sleep,
     SignOut,
@@ -345,6 +347,9 @@ pub enum Pill {
     Idle,
 }
 
+/// The pictures taken of windows themselves, and when each was taken. `None` while one is on its way.
+pub type Snaps = RefCell<HashMap<isize, Option<(Instant, Rc<Bitmap>)>>>;
+
 pub struct State {
     pub cfg: Config,
     pub look: os::util::SystemLook,
@@ -369,6 +374,10 @@ pub struct State {
     pub shortcuts: Vec<smooth_core::tasks::Shortcut>,
     pub icons: RefCell<HashMap<String, Option<Rc<Bitmap>>>>,
     pub wanted: RefCell<HashSet<String>>,
+    /// Pictures taken of windows themselves, for the ones DWM will not draw.
+    pub snaps: Snaps,
+    /// Windows whose picture has been asked for.
+    pub snaps_wanted: RefCell<HashSet<isize>>,
 
     pub track: Option<os::media::Track>,
     pub players: Vec<os::media::Player>,
@@ -460,6 +469,8 @@ impl State {
             shortcuts: vec![],
             icons: Default::default(),
             wanted: Default::default(),
+            snaps: Default::default(),
+            snaps_wanted: Default::default(),
             track: None,
             players: vec![],
             cover: None,
@@ -546,6 +557,25 @@ impl State {
             Some(i) => i.clone(),
             None => {
                 self.wanted.borrow_mut().insert(key.to_string());
+                None
+            }
+        }
+    }
+    /// The last picture taken of a window, if there is one. A missing or old one is asked for, and the
+    /// old one is used until the new one is there.
+    pub fn snap(&self, h: isize) -> Option<Rc<Bitmap>> {
+        let mut snaps = self.snaps.borrow_mut();
+        match snaps.get(&h) {
+            Some(Some((at, p))) => {
+                if at.elapsed() > Duration::from_secs(20) {
+                    self.snaps_wanted.borrow_mut().insert(h);
+                }
+                Some(p.clone())
+            }
+            Some(None) => None,
+            None => {
+                snaps.insert(h, None);
+                self.snaps_wanted.borrow_mut().insert(h);
                 None
             }
         }

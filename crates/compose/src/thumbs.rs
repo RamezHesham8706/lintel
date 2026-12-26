@@ -48,12 +48,27 @@ impl Tree {
     }
 }
 
+/// What became of one window's picture. The shell writes these down, so that a picture that is
+/// missing on somebody's computer says which window it was and where it stopped.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Note {
+    pub window: isize,
+    /// `true` when a picture was made.
+    pub ok: bool,
+    /// The way it was made, or the step that stopped it.
+    pub path: &'static str,
+    /// The HRESULT of the step, or 0 when it did not fail.
+    pub hr: i32,
+}
+
 pub struct Thumbs {
     win: HWND,
     tree: Option<Tree>,
     shown: Vec<Pic>,
     /// The last list applied on the current tree, including windows DWM refused to register.
     wanted: Vec<(isize, Rect)>,
+    /// What became of each window in the last attempt, for whoever keeps a log.
+    notes: Vec<Note>,
 }
 
 struct Pic {
@@ -93,7 +108,7 @@ fn settled(tree_valid: bool, wanted: &[(isize, Rect)], list: &[(isize, Rect)]) -
 
 impl Thumbs {
     pub fn new(win: isize) -> Thumbs {
-        Thumbs { win: HWND(win as _), tree: None, shown: vec![], wanted: vec![] }
+        Thumbs { win: HWND(win as _), tree: None, shown: vec![], wanted: vec![], notes: vec![] }
     }
     /// Whether the composition device, if created, is still valid.
     pub fn healthy(&self) -> bool {
@@ -125,10 +140,16 @@ impl Thumbs {
         if self.wanted == list {
             return;
         }
+        self.notes.clear();
         self.apply(list, radius, true);
         let mut rebuilt = false;
         loop {
-            let ok = self.tree.as_ref().is_none_or(|t| unsafe { t.dev.Commit() }.is_ok());
+            let commit = self.tree.as_ref().map(|t| unsafe { t.dev.Commit() });
+            let ok = commit.as_ref().is_none_or(|r| r.is_ok());
+            if let Some(Err(e)) = &commit {
+                // Not one window's fault: the whole tree could not be committed.
+                self.notes.push(Note { window: 0, ok: false, path: "Commit", hr: e.code().0 });
+            }
             match after_commit(ok, rebuilt) {
                 Recovery::Done => break,
                 Recovery::Rebuild => {
@@ -161,6 +182,14 @@ impl Thumbs {
         for p in old {
             self.drop_pic(p);
         }
+    }
+    /// What became of each window in the last attempt.
+    pub fn notes(&self) -> &[Note] {
+        &self.notes
+    }
+    /// How many pictures are on show.
+    pub fn showing(&self) -> usize {
+        self.shown.len()
     }
     /// Whether any of these windows is on show.
     pub fn any(&self, list: &[(isize, Rect)]) -> bool {
@@ -195,10 +224,17 @@ impl Thumbs {
         let win = self.win;
         let source = HWND(src as _);
         unsafe {
-            let plain = DwmRegisterThumbnail(win, source).ok()?;
+            let plain = match DwmRegisterThumbnail(win, source) {
+                Ok(id) => id,
+                Err(e) => {
+                    self.notes.push(Note { window: src, ok: false, path: "DwmRegisterThumbnail", hr: e.code().0 });
+                    return None;
+                }
+            };
             let size = DwmQueryThumbnailSourceSize(plain).unwrap_or_default();
             if size.cx <= 0 || size.cy <= 0 {
                 let _ = DwmUnregisterThumbnail(plain);
+                self.notes.push(Note { window: src, ok: false, path: "DwmQueryThumbnailSourceSize", hr: 0 });
                 return None;
             }
             let (w, h) = (size.cx as f32, size.cy as f32);
@@ -206,6 +242,9 @@ impl Thumbs {
             let q = at.center((w * k).round(), (h * k).round());
             let q = rect(q.x.round(), q.y.round(), q.w, q.h);
             let whole = RECT { left: 0, top: 0, right: size.cx, bottom: size.cy };
+            // Rounded corners come from an interface Microsoft does not document. What it does is
+            // written down here rather than acted on inside the borrow of the tree.
+            let (mut page, mut note) = (None, None);
             if rounded {
                 if let (Some(f), Some(t)) = (shared(), self.tree()) {
                     const ENABLE_3D: u32 = 0x400_0000;
@@ -218,18 +257,35 @@ impl Thumbs {
                         ..Default::default()
                     };
                     let (mut v, mut id) = (std::ptr::null_mut(), 0isize);
-                    if f(win, source, 2, &p, t.dev.as_raw(), &mut v, &mut id).is_ok() && !v.is_null() {
-                        let v = IUnknown::from_raw(v);
-                        if let Ok(page) = place(t, &v, q, k, (w, h), radius) {
-                            let _ = DwmUnregisterThumbnail(plain);
-                            return Some(Pic { source: src, at, fills: q, k, id, page: Some(page) });
+                    let made = f(win, source, 2, &p, t.dev.as_raw(), &mut v, &mut id);
+                    if made.is_ok() && !v.is_null() {
+                        let visual = IUnknown::from_raw(v);
+                        match place(t, &visual, q, k, (w, h), radius) {
+                            Ok(p) => {
+                                let _ = DwmUnregisterThumbnail(plain);
+                                page = Some((p, id));
+                                note = Some(Note { window: src, ok: true, path: "rounded", hr: 0 });
+                            }
+                            Err(e) => {
+                                let _ = DwmUnregisterThumbnail(id);
+                                note = Some(Note { window: src, ok: false, path: "place", hr: e.code().0 });
+                            }
                         }
-                        let _ = DwmUnregisterThumbnail(id);
+                    } else if made.is_err() {
+                        note = Some(Note { window: src, ok: false, path: "shared", hr: made.0 });
                     }
                 }
             }
+            if let Some(n) = note {
+                self.notes.push(n);
+            }
+            if let Some((p, id)) = page {
+                return Some(Pic { source: src, at, fills: q, k, id, page: Some(p) });
+            }
+            // Plain DWM pictures: square corners, but a picture all the same.
             let p = Pic { source: src, at, fills: q, k, id: plain, page: None };
             p.put();
+            self.notes.push(Note { window: src, ok: true, path: "plain", hr: 0 });
             Some(p)
         }
     }

@@ -57,6 +57,11 @@ choice!(Clock { Auto, H24, H12 });
 choice!(Units { Celsius, Fahrenheit });
 choice!(Size { Normal, Small, Large, Larger });
 choice!(Engine { Google, DuckDuckGo, Bing, Brave });
+choice!(
+    /// When pointing at an app shows pictures of its windows. `AfterDelay` waits `preview_delay`
+    /// at the very least, so that a pointer only passing by shows nothing.
+    Previews { Always, TwoOrMore, AfterDelay, Never }
+);
 
 impl Size {
     pub fn factor(self) -> f32 {
@@ -198,6 +203,10 @@ pub struct Bar {
     pub magnify: bool,
     pub middle_click_closes: bool,
     pub labels: bool,
+    /// When pointing at an app shows pictures of its windows.
+    pub previews: Previews,
+    /// How long the pointer rests on an app before its pictures come, in milliseconds.
+    pub preview_delay: u32,
     pub disk: DiskShows,
     /// App ids. `None` until the first change: then the taskbar's own pins are used.
     pub pins: Option<Vec<String>>,
@@ -225,6 +234,10 @@ impl Bar {
 impl Bar {
     pub const ICON_SIZE_MIN: f32 = 16.0;
     pub const ICON_SIZE_MAX: f32 = 32.0;
+    /// Longer than this and a pointer that only passes by is the same as no pictures at all.
+    pub const PREVIEW_DELAY_MAX: u32 = 5000;
+    /// What `AfterDelay` waits at the very least, whatever `preview_delay` says.
+    pub const PREVIEW_DELAY_AFTER: u32 = 1500;
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -350,6 +363,8 @@ impl Default for Bar {
             magnify: true,
             middle_click_closes: false,
             labels: true,
+            previews: Previews::Always,
+            preview_delay: 450,
             disk: DiskShows::Free,
             pins: None,
             hidden_apps: vec![],
@@ -460,6 +475,7 @@ impl Config {
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
             self.look.accent.clear();
         }
+        self.bar.preview_delay = self.bar.preview_delay.min(Bar::PREVIEW_DELAY_MAX);
         self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
         self.home.focus_minutes = self.home.focus_minutes.clamp(1, 240);
     }
@@ -480,6 +496,20 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn previews_come_as_before_unless_told_otherwise() {
+        let d = Config::default().bar;
+        assert_eq!((d.previews, d.preview_delay), (Previews::Always, 450));
+        let c = Config::parse("[bar]\npreviews = \"never\"\n");
+        assert_eq!(c.bar.previews, Previews::Never);
+        // An older file without the key keeps showing pictures, and a wild delay is held down.
+        assert_eq!(Config::parse("[bar]\nlabels = false\n").bar.previews, Previews::Always);
+        assert_eq!(Config::parse("[bar]\npreview_delay = 99999\n").bar.preview_delay, Bar::PREVIEW_DELAY_MAX);
+        // A value this version does not know costs the whole section nothing.
+        let c = Config::parse("[bar]\npreviews = \"sometimes\"\nlabels = false\n");
+        assert_eq!((c.bar.previews, c.bar.labels), (Previews::Always, false));
+    }
+
     #[test]
     fn middle_click_keeps_the_old_default_and_remembers_the_choice() {
         let mut c = Config::parse("[bar]\nmagnify = false");

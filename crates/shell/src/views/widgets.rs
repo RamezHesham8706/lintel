@@ -499,20 +499,31 @@ fn preview(ui: &mut Ui, w: &Win, r: Rect, closes: bool, player: Option<&Player>)
         return;
     }
     ui.p.fill(shot, 9.0, ui.c.card);
-    if !w.minimized {
-        ui.out.thumbs.push((w.hwnd, shot));
-    } else if let Some(id) = ui.st.owner.get(&w.hwnd) {
+    let app = ui.st.owner.get(&w.hwnd).cloned();
+    // What is drawn here is what is left when DWM has no picture of the window: the player, a picture
+    // taken of the window itself, and last of all the app it belongs to. The icon goes first, so that
+    // anything drawn over it wins.
+    if let Some(id) = &app {
+        ui.picture(&IconRef::App(id.clone()), shot.center(40.0, 40.0));
+    }
+    if app.is_some() {
         if let (Some(p), Some(t), Some(cover)) = (player, &ui.st.track, &ui.st.cover) {
             if shot.h > 24.0 && p.app.eq_ignore_ascii_case(&t.app) {
                 let side = (shot.h - 16.0).min(104.0);
                 let tint = music_color(ui.st);
                 ui.p.fill_gradient(shot, 9.0, &[(0.0, tint.alpha(0.26)), (1.0, tint.alpha(0.08))], true);
                 ui.p.image(&cover.1, shot.center(side, side), 10.0, 1.0);
-                return;
             }
         }
-        ui.picture(&IconRef::App(id.clone()), shot.center(40.0, 40.0));
     }
+    // A minimized window has no live picture. One taken of it while it was there stands in.
+    if w.minimized {
+        if let Some(snap) = ui.st.snap(w.hwnd) {
+            ui.p.image(&snap, shot, 9.0, 1.0);
+        }
+    }
+    // DWM draws the live picture over all of this, when it has one.
+    ui.out.thumbs.push((w.hwnd, shot));
 }
 
 pub fn body(ui: &mut Ui, w: &What) {

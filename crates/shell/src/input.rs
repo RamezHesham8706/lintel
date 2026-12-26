@@ -8,7 +8,7 @@ use crate::ui::Role;
 use crate::uia::Ask;
 use crate::views::topic;
 use crate::win::{self, Button, Ev};
-use smooth_core::config::{Bar, Island};
+use smooth_core::config::{Bar, Island, Previews};
 use smooth_core::edit::{Move, TextBox};
 use smooth_core::i18n::tr;
 use smooth_core::layout::{drop_index, move_item};
@@ -276,7 +276,7 @@ impl App {
         let calling = self.revealed.is_some() && self.screens.iter().any(|s| self.at_edge(s));
         let rest = if calling { 1000 } else { 450 };
         let windows = match &spot {
-            Some((Act::App(id), _)) if matches!(hit, Some((_, Slot::Bar(_), _))) => self.st.tasks.iter().find(|t| t.id == *id).filter(|t| !t.windows.is_empty()).map(|t| t.id.clone()),
+            Some((Act::App(id), _)) if matches!(hit, Some((_, Slot::Bar(_), _))) => self.previews_app(id).then(|| id.clone()),
             _ => None,
         };
         if self.soft {
@@ -297,8 +297,30 @@ impl App {
         } else if self.shown.panel.is_none() && matches!(spot, Some((Act::Open(What::Shot), _))) {
             // Long enough for a pointer that only passes by.
             self.after(Tick::Tip, 140);
-        } else if windows.is_some() && self.shown.panel.is_none() || windows.is_none() && spot.is_some_and(|s| s.1.is_some()) {
+        } else if windows.is_some() && self.shown.panel.is_none() {
+            self.after(Tick::Tip, self.preview_wait());
+        } else if windows.is_none() && spot.is_some_and(|s| s.1.is_some()) {
             self.after(Tick::Tip, rest);
+        }
+    }
+    /// Whether pointing at this app should show pictures of its windows.
+    fn previews_app(&self, id: &str) -> bool {
+        if self.st.cfg.bar.previews == Previews::Never {
+            return false;
+        }
+        let Some(t) = self.st.tasks.iter().find(|t| t.id == id) else { return false };
+        match self.st.cfg.bar.previews {
+            Previews::TwoOrMore => t.windows.len() >= 2,
+            Previews::Never => false,
+            _ => !t.windows.is_empty(),
+        }
+    }
+    /// How long the pointer rests on an app before its pictures come.
+    fn preview_wait(&self) -> u64 {
+        let asked = self.st.cfg.bar.preview_delay as u64;
+        match self.st.cfg.bar.previews {
+            Previews::AfterDelay => asked.max(Bar::PREVIEW_DELAY_AFTER as u64),
+            _ => asked,
         }
     }
     fn hide_tip(&mut self) {
@@ -317,7 +339,7 @@ impl App {
         let Some((s, r)) = self.screens[n].spot(slot, place).map(|(s, r)| (s.clone(), r)) else { return };
         let mon = self.screens[n].m.id;
         if let (Act::App(id), Slot::Bar(_)) = (&s.act, slot) {
-            if self.st.tasks.iter().any(|t| t.id == *id && !t.windows.is_empty()) {
+            if self.previews_app(id) {
                 if self.soft || self.shown.panel.is_none() {
                     self.open_soft(What::Windows(id.clone()), mon, r);
                 }
