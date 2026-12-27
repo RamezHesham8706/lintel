@@ -6,6 +6,7 @@ use smooth_core::{rect, Rect};
 
 const PAD: f32 = 18.0;
 const COLS: usize = 6;
+/// The height of a tile when nothing was chosen. The settings say how big it really is.
 const TILE: f32 = 92.0;
 pub const ROWS: usize = 7;
 const ROW: f32 = 50.0;
@@ -32,6 +33,11 @@ fn searching(st: &State) -> bool {
     !st.draft(Field::Search).trim().is_empty()
 }
 
+/// How tall a tile is: the size the user chose, the same on both pages of Start.
+fn cell(st: &State) -> f32 {
+    st.cfg.search.tile.px()
+}
+
 pub fn size(st: &State, ctx: Ctx, apps: bool) -> (f32, f32) {
     if searching(st) {
         let list = (st.results.len().min(ROWS) as f32 * ROW).max(CARD + 3.0 * LINE);
@@ -47,12 +53,12 @@ pub fn size(st: &State, ctx: Ctx, apps: bool) -> (f32, f32) {
 fn list_height(st: &State, apps: bool) -> f32 {
     if apps {
         // The list of every app, with the letters beside it.
-        return 30.0 + listed(st).len().div_ceil(COLS).max(1) as f32 * TILE;
+        return 30.0 + listed(st).len().div_ceil(COLS).max(1) as f32 * cell(st);
     }
     let pins = pinned(st).len().div_ceil(COLS).clamp(1, 3) as f32;
     let recent = if recent(st) > 0 { 34.0 + recent(st).div_ceil(2) as f32 * 48.0 } else { 0.0 };
     // Pins, recent files, and the way to the list of every app.
-    30.0 + pins * TILE + recent + 34.0
+    30.0 + pins * cell(st) + recent + 34.0
 }
 
 pub fn draw(ui: &mut Ui, apps: bool) {
@@ -116,7 +122,7 @@ fn letters(st: &State) -> Vec<(char, f32)> {
         let first = a.name.chars().next().map(|c| c.to_uppercase().next().unwrap_or(c)).unwrap_or('#');
         let first = if first.is_alphabetic() { first } else { '#' };
         if out.last().map(|(l, _)| *l) != Some(first) {
-            out.push((first, top + (i / COLS) as f32 * TILE));
+            out.push((first, top + (i / COLS) as f32 * cell(st)));
         }
     }
     out
@@ -145,8 +151,10 @@ fn tile(ui: &mut Ui, r: Rect, id: &str) {
     let q = r.inset(4.0, 3.0);
     ui.spot(q, &name, 16.0, Act::Launch(id.into())).alt = Act::Open(What::Menu(Menu::StartApp(id.into())));
     let key = ui.st.cfg.bar.icons.get(id).map_or(id, |s| s.as_str());
-    ui.picture(&IconRef::App(key.into()), rect(q.cx() - 20.0, q.y + 12.0, 40.0, 40.0));
-    ui.center(&name, rect(q.x + 5.0, q.bottom() - 28.0, q.w - 10.0, 20.0), 12.0, 400, ui.c.text);
+    // The icon takes its share of the tile, so a bigger tile is a bigger picture and not a gap.
+    let icon = (q.h * 0.44).clamp(28.0, 60.0);
+    ui.picture(&IconRef::App(key.into()), rect(q.cx() - icon / 2.0, q.y + ((q.h - 26.0 - icon) * 0.5).max(1.0) + 1.0, icon, icon));
+    ui.center(&name, rect(q.x + 5.0, q.bottom() - 26.0, q.w - 10.0, 20.0), 12.0, 400, ui.c.text);
 }
 
 pub fn body(ui: &mut Ui, apps: bool) {
@@ -155,7 +163,7 @@ pub fn body(ui: &mut Ui, apps: bool) {
     if apps {
         ui.text(tr("All apps"), a.cut_top(30.0).inset(6.0, 0.0), 13.0, 600, c.dim);
         for row in listed(st).chunks(COLS) {
-            for (app, r) in row.iter().zip(a.cut_top(TILE).columns(COLS, 0.0)) {
+            for (app, r) in row.iter().zip(a.cut_top(cell(st)).columns(COLS, 0.0)) {
                 tile(ui, r, &app.id);
             }
         }
@@ -164,10 +172,10 @@ pub fn body(ui: &mut Ui, apps: bool) {
     ui.text(tr("Pinned"), a.cut_top(30.0).inset(6.0, 0.0), 13.0, 600, c.dim);
     let pins = pinned(st);
     if pins.is_empty() {
-        ui.text(tr("Right-click an app to pin it here"), a.cut_top(TILE).inset(6.0, 0.0), 13.0, 400, c.faint);
+        ui.text(tr("Right-click an app to pin it here"), a.cut_top(cell(st)).inset(6.0, 0.0), 13.0, 400, c.faint);
     }
     for row in pins.chunks(COLS) {
-        for (id, r) in row.iter().zip(a.cut_top(TILE).columns(COLS, 0.0)) {
+        for (id, r) in row.iter().zip(a.cut_top(cell(st)).columns(COLS, 0.0)) {
             tile(ui, r, id);
         }
     }

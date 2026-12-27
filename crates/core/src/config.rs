@@ -26,6 +26,20 @@ choice!(
     Hide { Never, Covered, Always }
 );
 choice!(
+    /// How big a tile of Start is. The icon inside it grows with it.
+    Tile { Small, Normal, Large }
+);
+impl Tile {
+    /// The height of one tile, and of the row it sits in.
+    pub fn px(self) -> f32 {
+        match self {
+            Tile::Small => 76.0,
+            Tile::Normal => 92.0,
+            Tile::Large => 108.0,
+        }
+    }
+}
+choice!(
     /// Which limit of an account stands for all of them.
     Number { Fullest, Session, Week }
 );
@@ -263,6 +277,8 @@ pub struct WeatherCfg {
 #[serde(default)]
 pub struct SearchCfg {
     pub engine: Engine,
+    /// How big the tiles of Start are.
+    pub tile: Tile,
     pub files: bool,
     pub recent: bool,
     /// Every app below the pins in Start; without it the search still finds them.
@@ -387,7 +403,7 @@ impl Default for WeatherCfg {
 impl Default for SearchCfg {
     fn default() -> Self {
         // Recent files are off to begin with: they put names on the screen that a screen share shows.
-        Self { engine: Engine::Google, files: true, recent: false, all_apps: true }
+        Self { engine: Engine::Google, tile: Tile::Normal, files: true, recent: false, all_apps: true }
     }
 }
 impl Default for Alerts {
