@@ -177,7 +177,7 @@ impl App {
             Act::Sort(s) => self.sort_clips(s),
             Act::ScrollTo(to) => {
                 let (m, slot) = (at.monitor, at.slot);
-                if let Some(n) = self.index(m) {
+                if let Some(n) = self.screens.iter().position(|s| s.m.id == m) {
                     let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| {
                         let what = s.what.clone();
                         s.page.scroll_to(cx, &what, to)
