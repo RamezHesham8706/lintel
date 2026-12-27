@@ -188,6 +188,8 @@ pub enum Act {
     StashDelete(u64),
     StashClear,
     Sort(Sort),
+    /// Put the scrolled part of a panel at this place, for the letters beside a long list.
+    ScrollTo(f32),
     /// Draw on a picture.
     Edit(String),
     TodoDone(usize),

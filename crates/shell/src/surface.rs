@@ -748,6 +748,14 @@ impl Page {
             None => Ok(()),
         }
     }
+    /// Put the page at a place, rather than moving it by a step: the rail of letters asks for this.
+    pub fn scroll_to(&mut self, cx: &Cx, w: &What, to: f32) -> Result<bool> {
+        let spring = cx.motion.follow().map(|s| Spring::new(s.omega, 1.0));
+        match self.body.as_mut().filter(|b| b.limit() > 0.0) {
+            Some(b) => b.go(cx, w, to, spring).map(|_| true),
+            None => Ok(false),
+        }
+    }
     /// Returns whether there was anything to scroll. The pointer may be anywhere on the page.
     pub fn scroll(&mut self, cx: &Cx, w: &What, by: f32) -> Result<bool> {
         let spring = cx.motion.follow().map(|s| Spring::new(s.omega, 1.0));

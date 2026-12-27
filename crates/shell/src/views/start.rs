@@ -62,7 +62,13 @@ pub fn draw(ui: &mut Ui) {
         + pinned(st).len().div_ceil(COLS).max(1) as f32 * TILE
         + if recent(st) > 0 { 34.0 + recent(st).div_ceil(2) as f32 * 48.0 } else { 0.0 }
         + if listed(st).is_empty() { 0.0 } else { 34.0 + listed(st).len().div_ceil(COLS) as f32 * TILE };
+    // The letters keep to the right edge, outside the part that scrolls.
+    let marks = letters(st);
+    let edge = if marks.is_empty() { None } else { Some(a.cut_right(18.0)) };
     ui.out.body = Some((a, list));
+    if let Some(edge) = edge {
+        rail(ui, edge, &marks);
+    }
 
     let me = foot.cut_left(260.0);
     let pic = rect(me.x, me.cy() - 15.0, 30.0, 30.0);
@@ -89,6 +95,43 @@ fn recent(st: &State) -> usize {
         st.recent.len().min(6)
     } else {
         0
+    }
+}
+
+/// Where the list of all apps changes letter, measured from the top of the part that scrolls.
+fn letters(st: &State) -> Vec<(char, f32)> {
+    let apps = listed(st);
+    if apps.is_empty() {
+        return vec![];
+    }
+    // The same steps `body` takes before the list starts.
+    let top = 30.0 + pinned(st).len().div_ceil(COLS).max(1) as f32 * TILE + if recent(st) > 0 { 34.0 + recent(st).div_ceil(2) as f32 * 48.0 } else { 0.0 } + 34.0;
+    let mut out: Vec<(char, f32)> = vec![];
+    for (i, a) in apps.iter().enumerate() {
+        let first = a.name.chars().next().map(|c| c.to_uppercase().next().unwrap_or(c)).unwrap_or('#');
+        let first = if first.is_alphabetic() { first } else { '#' };
+        if out.last().map(|(l, _)| *l) != Some(first) {
+            out.push((first, top + (i / COLS) as f32 * TILE));
+        }
+    }
+    out
+}
+
+/// A to Z down the right edge. A letter that has apps jumps to them; the rest only say so.
+fn rail(ui: &mut Ui, r: Rect, marks: &[(char, f32)]) {
+    let c = ui.c;
+    let all: Vec<char> = ('A'..='Z').chain(std::iter::once('#')).collect();
+    let h = (r.h / all.len() as f32).clamp(9.0, 15.0);
+    let top = r.y + (r.h - h * all.len() as f32) * 0.5;
+    for (i, l) in all.iter().enumerate() {
+        let at = rect(r.x, top + i as f32 * h, r.w, h);
+        match marks.iter().find(|(m, _)| m == l) {
+            Some((_, y)) => {
+                ui.spot(at, "", 10.0, Act::ScrollTo(*y));
+                ui.center(&l.to_string(), at, 10.0, 600, c.dim);
+            }
+            None => ui.center(&l.to_string(), at, 10.0, 400, c.faint),
+        }
     }
 }
 

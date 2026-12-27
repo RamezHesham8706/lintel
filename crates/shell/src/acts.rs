@@ -175,6 +175,15 @@ impl App {
             Act::Paste(id) => self.paste(id),
             Act::StashCopy(id) => self.copy_item(id),
             Act::Sort(s) => self.sort_clips(s),
+            Act::ScrollTo(to) => {
+                let (m, slot) = (at.monitor, at.slot);
+                if let Some(n) = self.index(m) {
+                    let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| {
+                        let what = s.what.clone();
+                        s.page.scroll_to(cx, &what, to)
+                    });
+                }
+            }
             Act::Edit(p) => self.draw_on(p),
             Act::StashPin(id) => {
                 if let Some(i) = self.st.stash.items.iter_mut().find(|i| i.id == id) {
