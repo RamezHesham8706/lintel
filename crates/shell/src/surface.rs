@@ -748,6 +748,10 @@ impl Page {
             None => Ok(()),
         }
     }
+    /// Whether the part that scrolls is at its very top, where scrolling up means something else.
+    pub fn at_top(&self) -> bool {
+        self.body.as_ref().is_none_or(|b| b.scroll <= 0.5)
+    }
     /// Put the page at a place, rather than moving it by a step: the rail of letters asks for this.
     pub fn scroll_to(&mut self, cx: &Cx, w: &What, to: f32) -> Result<bool> {
         let spring = cx.motion.follow().map(|s| Spring::new(s.omega, 1.0));

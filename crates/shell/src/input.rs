@@ -640,6 +640,13 @@ impl App {
             }
             return;
         }
+        let apps_page = self.screens[n].surface(slot).is_some_and(|s| s.what == What::Start(true));
+        if apps_page && delta > 0 && self.screens[n].surface(slot).is_some_and(|s| s.page.at_top()) {
+            // Nothing above the list of every app: going further up goes back to the pins.
+            let at = At { monitor: self.screens[n].m.id, slot, from: smooth_core::rect(x, y, 0.0, 0.0), x, y };
+            self.act(Act::StartPage(false), at);
+            return;
+        }
         let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| {
             let what = s.what.clone();
             s.page.scroll(cx, &what, -delta as f32 / 120.0 * NOTCH)
@@ -667,7 +674,7 @@ impl App {
     /// The field that has the caret when nothing else does.
     fn home_field(&self) -> Option<Field> {
         match self.panel()? {
-            What::Start => Some(Field::Search),
+            What::Start(_) => Some(Field::Search),
             What::Clips => Some(Field::Clips),
             _ => None,
         }
@@ -818,7 +825,7 @@ impl App {
             return;
         }
         let menu = self.shown.menu.is_some();
-        let searching = self.panel() == Some(&What::Start) && !self.st.draft(Field::Search).trim().is_empty();
+        let searching = matches!(self.panel(), Some(What::Start(_))) && !self.st.draft(Field::Search).trim().is_empty();
         match k {
             VK_ESCAPE if menu => return self.close_menu(),
             VK_ESCAPE => {
@@ -1063,8 +1070,8 @@ impl App {
             }
         };
         match k {
-            Key::Win => toggle(self, What::Start, true),
-            Key::Search => toggle(self, What::Start, false),
+            Key::Win => toggle(self, What::Start(false), true),
+            Key::Search => toggle(self, What::Start(false), false),
             Key::Clips => toggle(self, What::Clips, false),
             Key::Sound => toggle(self, What::Quick(Quick::Sound), false),
             Key::Quick => toggle(self, What::Quick(Quick::Main), false),
@@ -1358,7 +1365,7 @@ mod tests {
 
     #[test]
     fn a_key_opens_its_panel_where_the_pointer_is() {
-        let (start, home, clips) = (What::Start, What::Home, What::Clips);
+        let (start, home, clips) = (What::Start(false), What::Home, What::Clips);
         assert_eq!(answer(None, &start, 1, true), Answer::Open);
         assert_eq!(answer(Some((&start, 1)), &start, 1, true), Answer::Close);
         assert_eq!(answer(Some((&start, 1)), &start, 2, true), Answer::Move);

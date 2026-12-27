@@ -25,7 +25,8 @@ use std::time::{Duration, Instant};
 pub enum What {
     Island(Island),
     Home,
-    Start,
+    /// Start. The flag is the second page, the list of every app, which slides in from the right.
+    Start(bool),
     Code,
     /// What was copied, to choose from.
     Clips,
@@ -190,6 +191,8 @@ pub enum Act {
     Sort(Sort),
     /// Put the scrolled part of a panel at this place, for the letters beside a long list.
     ScrollTo(f32),
+    /// The other page of Start: true for the list of every app, which comes in from the right.
+    StartPage(bool),
     /// Draw on a picture.
     Edit(String),
     TodoDone(usize),

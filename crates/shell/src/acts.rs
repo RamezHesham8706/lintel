@@ -175,6 +175,13 @@ impl App {
             Act::Paste(id) => self.paste(id),
             Act::StashCopy(id) => self.copy_item(id),
             Act::Sort(s) => self.sort_clips(s),
+            Act::StartPage(apps) => {
+                let m = at.monitor;
+                // The page that is leaving is where the new one comes from, so the change is a slide.
+                let was = self.screen(m).and_then(|s| s.surface(Slot::Sheet).or_else(|| s.surface(Slot::Pop))).map(|s| s.rect);
+                let from = was.map(|r| Rect { x: if apps { r.right() } else { r.x - r.w }, y: r.y, w: r.w, h: r.h });
+                self.open(What::Start(apps), Some(m), from);
+            }
             Act::ScrollTo(to) => {
                 let (m, slot) = (at.monitor, at.slot);
                 if let Some(n) = self.screens.iter().position(|s| s.m.id == m) {
@@ -489,7 +496,7 @@ impl App {
         self.st.timer = Some(Timer { total: secs, ends: Instant::now() + Duration::from_secs(secs.max(1) as u64), paused: None, focus });
         self.cancel(Tick::Second);
         self.dirty |= topic::TIMER;
-        if self.panel() == Some(&What::Start) {
+        if matches!(self.panel(), Some(What::Start(_))) {
             self.close(true);
         }
     }

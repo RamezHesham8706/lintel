@@ -98,12 +98,12 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.tab = Tab::Notes;
             What::Home
         }
-        "start" => What::Start,
+        "start" => What::Start(false),
         "search" => {
             st.drafts.insert(Field::Search, TextBox::new("no"));
             st.field = Some(Field::Search);
             st.results = crate::search::results(st, "no");
-            What::Start
+            What::Start(false)
         }
         "code" => What::Code,
         "update" | "updating" | "updated" | "stuck" => {
