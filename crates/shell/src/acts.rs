@@ -178,8 +178,10 @@ impl App {
             Act::StartPage(apps) => {
                 let m = at.monitor;
                 // The page that is leaving is where the new one comes from, so the change is a slide.
+                // A panel of its own stays where it is: there is nothing to slide out of.
                 let was = self.screen(m).and_then(|s| s.surface(Slot::Sheet).or_else(|| s.surface(Slot::Pop))).map(|s| s.rect);
-                let from = was.map(|r| Rect { x: if apps { r.right() } else { r.x - r.w }, y: r.y, w: r.w, h: r.h });
+                let floating = self.st.cfg.bar.floating_panels;
+                let from = was.map(|r| if floating { r } else { Rect { x: if apps { r.right() } else { r.x - r.w }, y: r.y, w: r.w, h: r.h } });
                 self.open(What::Start(apps), Some(m), from);
             }
             Act::ScrollTo(to) => {
